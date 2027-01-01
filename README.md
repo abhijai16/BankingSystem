@@ -1,90 +1,87 @@
 <p align="center">
-  <img src="cover/cover.jpeg" alt="Ticket Booking System CLI" width="900">
+  <img src="cover/cover.jpeg" alt="Banking System" width="900">
 </p>
 
 # Banking System
 
-A Java console application for managing simulated bank accounts in Indian rupees. Register a customer, open accounts, and move money between them. Each payment appears on both account statements, and balances are saved locally when you exit.
+A Java console banking simulator that keeps both sides of a transfer in sync. Open accounts, deposit or withdraw rupees, send a payment, and inspect the matching entries on both statements. Restart the app to pick up where you left off.
 
-## Run from source
+[Run locally](#run-locally) · [Try a transfer](#try-a-transfer-twice) · [Design](#how-a-transfer-works) · [Tests](#tests-and-packaging) · [MIT](LICENSE)
 
-Install a **JDK 17 or newer**. Open a terminal in the folder containing [build.gradle](build.gradle) and run the command for your system. The Gradle wrapper downloads the build tools and dependencies on the first run.
+## Run locally
 
-| | Command |
-| --- | --- |
-| Linux or macOS | `./gradlew --console=plain run` |
-| Windows PowerShell | `.\gradlew.bat --console=plain run` |
+Use **JDK 25**. The build targets Java 17 bytecode, but the [entry point](src/main/java/com/abhijai/banking/app/BankingApplication.java) declares a package-private `static void main`. Java 25 can launch it directly. If Java 21 reports a missing main method, check `java -version` and `JAVA_HOME`.
 
-In IntelliJ IDEA, open the same folder as a Gradle project. You can use its Terminal or select **Gradle → Tasks → application → run**. When you change the source, stop the running app and run the task again to see your edits.
+```sh
+git clone https://github.com/abhijai16/BankingSystem.git
+cd BankingSystem
+java -jar BankingSystem.jar --data-dir practice-data
+```
 
-## Try it with two accounts
+Keep the bundled `lib/` directory next to the JAR. Using `practice-data` starts a separate set of accounts and leaves the example data in `data/` alone. Use the same directory on your next run.
 
-1. At the welcome menu, choose **1. Register**. Pick a login ID and password. Registration signs you in. Your customer profile can own several accounts.
-2. Choose **1. Open account** twice. Open the first account with `1000` and the second with `500`. Choose **2. My accounts** to see their ten-digit account numbers. Copy the second number.
-3. Choose **5. Transfer**. Select the first account as the source, enter the second account's number as the destination, enter `200`, and use `demo-001` as the reference. Review the details and enter `y`.
-4. Choose **6. Statement** for each account. Look for the entries that share the reference `demo-001`.
+To run from source, use the included Gradle wrapper. On Windows, replace `./gradlew` with `.\gradlew.bat`.
 
-| Account | Opening deposit | Transfer entry | Balance after transfer |
+```sh
+./gradlew --console=plain run --args="--data-dir practice-data"
+```
+
+## Try a transfer twice
+
+1. Choose **1. Register**. Registration signs you in. Use a demo login and a password of 8–128 characters.
+2. Choose **1. Open account** twice. Deposit `1000` in the first account and `500` in the second. Use **2. My accounts** to find their numbers.
+3. Choose **5. Transfer**. Send `200` from the first account to the second with reference `demo-001`. Confirm with `y`.
+4. Open **6. Statement** for each account. Look for the shared reference.
+
+| Account | Opening balance | Entry for `demo-001` | Closing balance |
 | --- | ---: | --- | ---: |
-| First | ₹1,000.00 | `TRANSFER_OUT` −₹200.00 | ₹800.00 |
-| Second | ₹500.00 | `TRANSFER_IN` +₹200.00 | ₹700.00 |
+| Sender | ₹1,000.00 | `TRANSFER_OUT` −₹200.00 | ₹800.00 |
+| Recipient | ₹500.00 | `TRANSFER_IN` +₹200.00 | ₹700.00 |
 
-Repeat step 3 with the **same reference and details**. The app returns the original transfer receipt, so the balances stay at ₹800 and ₹700. This is **idempotency**. For a genuinely new payment, use a new reference or press Enter to generate one.
+Repeat the transfer with exactly the same details and reference. The service returns the existing receipt and both balances stay the same. This is **idempotency**. Change the amount while keeping the reference and the service rejects the request. For a new payment, press Enter at the reference prompt to generate a fresh ID.
 
-## How the application works
-
-[BankingApplication](src/main/java/com/abhijai/banking/app/BankingApplication.java) selects the data directory, loads the saved state and banking rules, then passes the services into [ConsoleUI](src/main/java/com/abhijai/banking/console/ConsoleUI.java). The console keeps the signed-in customer's ID and uses it when calling a service. For example, a withdrawal includes the customer ID as well as the account number so the service can check ownership.
-
-| Menu action | Code to follow | What happens |
-| --- | --- | --- |
-| Register or log in | [AuthenticationService](src/main/java/com/abhijai/banking/service/AuthenticationService.java) | Registration creates a customer ID. Login looks up the login ID without case sensitivity and checks the password using [PasswordHasher](src/main/java/com/abhijai/banking/security/PasswordHasher.java). Each password has a random salt and a PBKDF2-HMAC-SHA256 hash. |
-| Open, list or close accounts | [AccountService](src/main/java/com/abhijai/banking/service/AccountService.java) | Opening creates an account linked to its owner and records the opening deposit as its first entry. Closing requires a zero balance. Its statement remains available afterward. |
-| Deposit, withdraw or transfer | [TransactionService](src/main/java/com/abhijai/banking/service/TransactionService.java) | The service checks ownership and amount limits. A [BankAccount](src/main/java/com/abhijai/banking/domain/BankAccount.java) enforces its status and available balance. [Money](src/main/java/com/abhijai/banking/domain/Money.java) uses two-decimal `BigDecimal` amounts to preserve exact paise. |
-| Read a statement | [StatementService](src/main/java/com/abhijai/banking/service/StatementService.java) | The owner sees entries in posting order with UTC time, signed amount, balance after each entry and any transfer reference. |
-| Change credentials or log out | [ConsoleUI](src/main/java/com/abhijai/banking/console/ConsoleUI.java) | Changing a login ID or password requires the current password. Logging out clears the session and returns to the welcome menu. |
-
-### What happens when you confirm a transfer?
+## How a transfer works
 
 ```mermaid
 flowchart TD
-    A["Confirm payment in the console"] --> B["Lock and load the latest bank state"]
-    B --> C{"Source belongs to this customer?"}
-    C -->|No| X["Reject the request"]
-    C -->|Yes| D{"Reference already used?"}
-    D -->|Same payment| E["Return existing receipt"]
-    D -->|Different payment| X
-    D -->|New reference| F["Validate amount and accounts"]
-    F --> G["Debit source and credit destination in memory"]
-    F -->|Invalid| X
-    G -->|Account rejects operation| X
-    G -->|Success| H["Record both entries and save one snapshot"]
-    H --> I["Return receipt"]
+    A[Lock and load the latest snapshot] --> B{Sender owns the account?}
+    B -->|No| X[Reject without saving]
+    B -->|Yes| C{Reference check}
+    C -->|Same payment| D[Return existing receipt]
+    C -->|Different payment| X
+    C -->|New| E[Check amount and apply both balance changes]
+    E -->|Failure| X
+    E -->|Success| F[Record two entries and save one snapshot]
 ```
 
-To trace the diagram, start in `TransactionService.transfer()` and step into [JsonBankingRepository.update()](src/main/java/com/abhijai/banking/persistence/json/JsonBankingRepository.java). The repository takes a file lock so two running copies cannot update the same balances at once. It loads a fresh snapshot, then runs the transfer on that in-memory copy.
+[TransactionService](src/main/java/com/abhijai/banking/service/TransactionService.java) runs the debit and credit inside one [repository update](src/main/java/com/abhijai/banking/persistence/json/JsonBankingRepository.java). If the recipient account is closed, the credit fails after the in-memory debit. The update exits before saving, so neither account changes on disk.
 
-Suppose the destination account has closed. The debit can succeed in memory before the destination rejects the credit. The exception exits the update before the file is written. The sender keeps the original balance and neither statement gains an entry. Saving both sides together is called **atomicity**.
+- [Money](src/main/java/com/abhijai/banking/domain/Money.java) represents rupees and paise with two-decimal `BigDecimal` values.
+- [AccountService](src/main/java/com/abhijai/banking/service/AccountService.java) supports multiple accounts per customer. Closing an account requires a zero balance and preserves its statement.
+- [AuthenticationService](src/main/java/com/abhijai/banking/service/AuthenticationService.java) handles sign-in and credential changes. Five failed login attempts trigger a five-minute cooldown by default.
 
-## Rules and storage
+The [configuration file](src/main/resources/banking.properties) also sets the minimum opening deposit to ₹500 and the range for each deposit, withdrawal or transfer to ₹1–₹1,00,000.
 
-The defaults are in [banking.properties](src/main/resources/banking.properties). The opening deposit must be at least **₹500**. Each subsequent deposit, withdrawal or transfer must be between **₹1 and ₹1,00,000**, inclusive. Five failed login attempts trigger a five-minute cooldown that survives a restart.
+## Storage and recovery
 
-The app prints its data directory at startup. By default, it uses `data/` under the working directory. Start from the same directory on future runs to see the same accounts.
+The data directory contains `banking.json` for the current state, `banking.json.bak` for the previous saved state and `banking.lock` to coordinate writers. Account and transaction details are readable in the JSON. Use fictional data and keep personal snapshots out of Git.
 
-| File | Purpose |
-| --- | --- |
-| `banking.json` | Current customers, accounts, transfers and statement entries. Jackson converts between Java objects and JSON. On load, the app checks balances against the statements and verifies both sides of each transfer. |
-| `banking.json.bak` | Previous saved snapshot after a subsequent change. The repository writes the new snapshot to a temporary file before replacing the current file. |
-| `banking.lock` | Coordinates file access across running copies that use the same data directory. |
+If the current file is missing or damaged and a backup exists, run the following command. Recovery preserves a damaged file, refuses to replace a valid snapshot and exits after restoring. Start the app again to inspect the recovered balances.
 
-To practise with separate data, run `./gradlew --console=plain run --args="--data-dir practice-data"`. If the main snapshot there is missing or damaged and a backup exists, run `./gradlew run --args="--data-dir practice-data --restore-backup"`. Recovery restores the previous saved version and preserves a copy of a damaged main file. Use sample data for practice because the JSON contains readable account and transaction details.
+```sh
+java -jar BankingSystem.jar --data-dir practice-data --restore-backup
+```
 
-## Test and package
+## Tests and packaging
 
-| Goal | Gradle command | Result |
-| --- | --- | --- |
-| Run the tests | `./gradlew test` | Open `build/reports/tests/test/index.html` for the results. |
-| Build a shareable copy | `./gradlew portable` | Distribute the entire `build/portable/` folder. It contains the application JAR and its runtime libraries under `lib/`. |
-| Launch the rebuilt copy | `java -jar build/portable/BankingSystem.jar` | Runs the version produced by the most recent portable build. |
+```sh
+./gradlew test
+./gradlew portable
+java -jar build/portable/BankingSystem.jar --data-dir practice-data
+```
 
-On Windows, use `.\gradlew.bat` for the Gradle commands. For an executable example of the payment flow, open [BankingWorkflowTest](src/test/java/com/abhijai/banking/service/BankingWorkflowTest.java) and run `transferWritesTwoMatchingEntriesAndSurvivesRestart`. Its assertions show exactly which balances, entries and reference should survive a restart.
+Open `build/reports/tests/test/index.html` for the test report. [BankingWorkflowTest](src/test/java/com/abhijai/banking/service/BankingWorkflowTest.java) exercises retries, rejected transfers, concurrent deposits and persistence across restarts. Distribute the entire `build/portable/` folder so the runtime libraries travel with the JAR.
+
+## License
+
+[MIT License](LICENSE) · Abhijai Jaiswal
